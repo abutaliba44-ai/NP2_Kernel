@@ -122,6 +122,11 @@ jobs:
           exec /usr/bin/clang "${args[@]}"
           EOF
           chmod +x /tmp/wrap/clang
+                    make -C "$KERNEL_DIR" O=out ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
+            modules_prepare
+          ls "$KERNEL_DIR/out/scripts/module.lds" "$KERNEL_DIR/out/Module.symvers" || true
           make -C rtl88x2bu \
             -j2 \
             ARCH=arm64 \
