@@ -1,121 +1,28 @@
-name: Build NP2 Kernel
+name: build np2 nothingos nethunter kernel
 
 permissions:
-  contents: write
+  contents: read
   actions: write
 
 on:
   workflow_dispatch:
-    inputs:
-      kernel_repo:
-        description: "Kernel source repo"
-        required: false
-        type: string
-        default: "https://github.com/LineageOS/android_kernel_nothing_sm8475.git"
-      kernel_branch:
-        description: "Kernel branch"
-        required: false
-        type: string
-        default: "lineage-23.2"
-      kernel_defconfig:
-        description: "Defconfig(s), space-separated. Use /name if it is in the kernel root; otherwise arch/arm64/configs/name is used."
-        required: false
-        type: string
-        default: "gki_defconfig"
-      extra_configs:
-        description: "Extra config fragments (space-separated, start with / if it is in the kernel root)"
-        required: false
-        type: string
-        default: "vendor/waipio_GKI.config vendor/nothing/waipio_GKI.config vendor/debugfs.config"
-      susfs_support:
-        description: "Enable SUSFS support"
-        required: false
-        type: boolean
-        default: true
-      susfs_branch:
-        description: "SUSFS branch (also selects patch name)"
-        required: false
-        type: string
-        default: "gki-android13-5.10"
-      extra_patches_dir:
-        description: "Extra patch directory (repo-local)"
-        required: false
-        type: string
-        default: ""
-      bbg_support:
-        description: "Enable BBG support (Warning: May bootloop with BakaSU/SUSFS)"
-        required: false
-        type: boolean
-        default: false
-      susfs_force:
-        description: "Force SUSFS patch apply (ignore failures)"
-        required: false
-        type: boolean
-        default: false
-      kernel_type:
-        description: "Kernel type identifier (NothingOSS, LineageOS)"
-        required: false
-        type: string
-        default: "LineageOS"
-
-  workflow_call:
-    inputs:
-      kernel_repo:
-        required: false
-        type: string
-        default: "https://github.com/LineageOS/android_kernel_nothing_sm8475.git"
-      kernel_branch:
-        required: false
-        type: string
-        default: "lineage-23.2"
-      kernel_defconfig:
-        description: "Defconfig(s), space-separated. Use /name if it is in the kernel root; otherwise arch/arm64/configs/name is used."
-        required: false
-        type: string
-        default: "gki_defconfig"
-      extra_configs:
-        required: false
-        type: string
-        default: "vendor/waipio_GKI.config vendor/nothing/waipio_GKI.config vendor/debugfs.config"
-      susfs_support:
-        required: false
-        type: boolean
-        default: true
-      susfs_branch:
-        required: false
-        type: string
-        default: "gki-android13-5.10"
-      extra_patches_dir:
-        required: false
-        type: string
-        default: ""
-      bbg_support:
-        required: false
-        type: boolean
-        default: false
-      susfs_force:
-        required: false
-        type: boolean
-        default: false
-      kernel_type:
-        required: false
-        type: string
-        default: "LineageOS"
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      UPLOAD_ARTIFACT_ACTION: ${{ github.server_url == 'https://git.miguvt.com' && 'actions/upload-artifact@v3' || 'actions/upload-artifact@v4' }}
       KERNEL_DIR: kernel
       ANYKERNEL_DIR: AnyKernel3
-      DEFCONFIG: ${{ inputs.kernel_defconfig }}
-      DEFCONFIG_FRAGS: ${{ inputs.extra_configs }}
       CCACHE_DIR: /tmp/ccache_kernel
       CCACHE_MAXSIZE: 15G
       CCACHE_COMPRESS: 1
+      DEFCONFIG: gki_defconfig
+      DEFCONFIG_FRAGS: vendor/waipio_GKI.config nethunter.config
+      SUSFS_SUPPORT: "false"
+      BBG_SUPPORT: "false"
       MAKE_ARGS: >-
+        -j2
         ARCH=arm64
         CROSS_COMPILE=aarch64-linux-gnu-
         CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
@@ -124,86 +31,56 @@ jobs:
         CC=clang CXX=clang++
         HOSTCC=clang HOSTCXX=clang++
         O=out
-
     steps:
-      - name: Checkout repo
+      - name: Checkout builder repo
         uses: actions/checkout@v4
 
-      - name: Install dependencies & Setup CCache
+      - name: Install dependencies and setup ccache
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libelf-dev libssl-dev ccache \
             lz4 zip python3 clang llvm lld gcc-aarch64-linux-gnu \
-            gcc-arm-linux-gnueabi wget cpio
-
-          # Force clang/gcc to pass through ccache via PATH
+            gcc-arm-linux-gnueabi wget cpio kmod
           sudo mkdir -p /usr/local/bin/ccache-bin
-          sudo ln -sf $(which ccache) /usr/local/bin/ccache-bin/clang
-          sudo ln -sf $(which ccache) /usr/local/bin/ccache-bin/clang++
-          sudo ln -sf $(which ccache) /usr/local/bin/ccache-bin/gcc
-          sudo ln -sf $(which ccache) /usr/local/bin/ccache-bin/g++
-          echo "/usr/local/bin/ccache-bin" >> $GITHUB_PATH
-
-      - name: Setup CCache
-        run: |
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/clang
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/clang++
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/gcc
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/g++
+          echo "/usr/local/bin/ccache-bin" >> "$GITHUB_PATH"
           mkdir -p "$CCACHE_DIR"
           ccache -M "$CCACHE_MAXSIZE"
           ccache -z
 
-
-      - name: Clone sources
+      - name: Clone NothingOSS kernel and AnyKernel3
         run: |
-          git clone --depth=1 -b "${{ inputs.kernel_branch || 'lineage-23.2' }}" \
-            "${{ inputs.kernel_repo || 'https://github.com/LineageOS/android_kernel_nothing_sm8475.git' }}" \
+          git clone --depth=1 -b sm8475/b/mr \
+            https://github.com/NothingOSS/android_kernel_msm-5.10_nothing_sm8475.git \
             "$KERNEL_DIR"
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$ANYKERNEL_DIR"
           rm -rf "$ANYKERNEL_DIR/.git"
 
-      - name: Clone SUSFS
-        if: ${{ inputs.susfs_support == true }}
+      - name: Add NetHunter HID and Wireless config
         run: |
-          git clone --depth=1 -b "${{ inputs.susfs_branch || 'gki-android13-5.10' }}" \
-            https://gitlab.com/simonpunk/susfs4ksu.git
+          cat > "$KERNEL_DIR/arch/arm64/configs/nethunter.config" <<'EOF'
+          CONFIG_USB_GADGET=y
+          CONFIG_USB_CONFIGFS=y
+          CONFIG_USB_CONFIGFS_UEVENT=y
+          CONFIG_USB_CONFIGFS_F_HID=y
+          CONFIG_HID=y
+          CONFIG_HIDRAW=y
+          CONFIG_HID_GENERIC=y
+          CONFIG_CFG80211=y
+          CONFIG_MAC80211=y
+          CONFIG_LTO_NONE=y
+          # CONFIG_LTO_CLANG_THIN is not set
+          # CONFIG_LTO_CLANG_FULL is not set
+          EOF
 
-      - name: Setup BakaSU
+      - name: Setup ReSukiSU
         run: |
           cd "$KERNEL_DIR"
-          curl -LSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash
-
-      - name: Apply extra patches
-        if: ${{ inputs.extra_patches_dir != '' }}
-        run: |
-          patch_dir="$GITHUB_WORKSPACE/${{ inputs.extra_patches_dir }}"
-          if [ ! -d "$patch_dir" ]; then
-            echo "Extra patches dir not found: $patch_dir" >&2
-            exit 1
-          fi
-          cd "$KERNEL_DIR"
-          find "$patch_dir" -maxdepth 1 -type f \( -name '*.patch' -o -name '*.diff' \) -print0 | sort -z | while IFS= read -r patch; do
-            echo "Applying $patch"
-            patch -p1 < "$patch"
-          done
-
-      - name: Apply SUSFS patches
-        if: ${{ inputs.susfs_support == true }}
-        run: |
-          cd "$KERNEL_DIR"
-          cp ../susfs4ksu/kernel_patches/fs/* ./fs/
-          cp ../susfs4ksu/kernel_patches/include/linux/* ./include/linux/
-          susfs_patch="../susfs4ksu/kernel_patches/50_add_susfs_in_${{ inputs.susfs_branch || 'gki-android13-5.10' }}.patch"
-          if [ "${{ inputs.susfs_force }}" = "true" ]; then
-            patch -p1 --force < "$susfs_patch" || echo "Continuing despite patch failure"
-          else
-            patch -p1 < "$susfs_patch"
-          fi
-
-      - name: Apply BBG patches
-        if: ${{ inputs.bbg_support == true }}
-        run: |
-          cd "$KERNEL_DIR"
-          wget -O- https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh | bash
-          sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' security/Kconfig
+          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
 
       - name: Prepare build scripts
         run: |
@@ -224,50 +101,80 @@ jobs:
 
       - name: Build kernel
         run: |
-          SUSFS_SUPPORT="${{ inputs.susfs_support }}" \
-          BBG_SUPPORT="${{ inputs.bbg_support }}" \
           Scripts/build_kernel.sh
 
-      - name: CCache Stats
+      - name: Build RTL88x2bu (88x2bu.ko) module
+        run: |
+          rm -rf rtl88x2bu
+          git clone --depth=1 https://github.com/morrownr/88x2bu-20210702.git rtl88x2bu
+          grep -rl "stringop-overread" rtl88x2bu | xargs -r sed -i 's/-Wno-stringop-overread//g; s/stringop-overread//g'
+          grep -rl -- "-Werror" rtl88x2bu | xargs -r sed -i 's/-Werror//g'
+          mkdir -p /tmp/wrap
+          cat > /tmp/wrap/clang <<'EOF'
+          #!/bin/bash
+          args=()
+          for a in "$@"; do
+            case "$a" in
+              -Wno-stringop-overread|-Werror) ;;
+              *) args+=("$a") ;;
+            esac
+          done
+          exec /usr/bin/clang "${args[@]}"
+          EOF
+          chmod +x /tmp/wrap/clang
+          make -C rtl88x2bu \
+            -j2 \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 \
+            LD=ld.lld HOSTLD=ld.lld \
+            CC=/tmp/wrap/clang CXX=clang++ \
+            HOSTCC=clang HOSTCXX=clang++ \
+            KSRC="$(pwd)/$KERNEL_DIR" \
+            O="$(pwd)/$KERNEL_DIR/out" \
+            modules
+          ls -lh rtl88x2bu/88x2bu.ko
+          modinfo rtl88x2bu/88x2bu.ko | grep -E "filename|vermagic|alias:" || true
+
+      - name: Verify NetHunter HID config
+        if: always()
+        run: |
+          if [ -f "$KERNEL_DIR/out/.config" ]; then
+            grep -E '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_CFG80211|CONFIG_MAC80211|CONFIG_LTO_NONE)=' "$KERNEL_DIR/out/.config" || true
+          fi
+
+      - name: CCache stats
+        if: always()
         run: ccache -s
 
       - name: Package AnyKernel3
+        if: success()
         run: |
-          KERNEL_TYPE="${{ inputs.kernel_type || 'LineageOS' }}" Scripts/package_anykernel.sh
+          KERNEL_TYPE="NothingOSS" Scripts/package_anykernel.sh
 
-      - name: Upload artifact
-        uses: ${{ env.UPLOAD_ARTIFACT_ACTION }}
+      - name: Upload kernel artifact
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
-          name: kernel-${{ inputs.kernel_type || 'LineageOS' }}-NP2-BakaSU
-          path: "kernel-${{ inputs.kernel_type || 'LineageOS' }}-NP2-BakaSU.zip"
+          name: kernel-NothingOSS-NP2-ReSukiSU-NetHunter-HID
+          path: kernel-NothingOSS-NP2-ReSukiSU.zip
           retention-days: 30
+          if-no-files-found: error
 
-      - name: Upload .config for debugging
-        if: always()
-        uses: ${{ env.UPLOAD_ARTIFACT_ACTION }}
+      - name: Upload 88x2bu.ko artifact
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
-          name: config-NP2-BakaSU
+          name: rtl88x2bu-ko-NP2
+          path: rtl88x2bu/88x2bu.ko
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload final config
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: config-NP2-NothingOSS-NetHunter
           path: kernel/out/.config
-          retention-days: 1
-
-      - name: Collect .rej files
-        if: always()
-        id: collect_rej
-        run: |
-          mkdir -p rej
-          found=false
-          while IFS= read -r -d '' f; do
-            found=true
-            mkdir -p "rej/$(dirname "$f")"
-            cp "$f" "rej/$f"
-            orig="${f%.rej}"
-            [ -f "$orig" ] && cp "$orig" "rej/$orig"
-          done < <(find . -name '*.rej' -print0)
-          echo "found=$found" >> "$GITHUB_OUTPUT"
-
-      - name: Upload .rej files
-        if: always() && steps.collect_rej.outputs.found == 'true'
-        uses: ${{ env.UPLOAD_ARTIFACT_ACTION }}
-        with:
-          name: rej-NP2-BakaSU
-          path: rej/
+          retention-days: 7
+          if-no-files-found: ignore
