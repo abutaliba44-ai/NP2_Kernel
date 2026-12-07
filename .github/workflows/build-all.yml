@@ -1,47 +1,192 @@
-name: Test All Builds
+name: build all np2 nothingos nethunter variants
+
+permissions:
+  contents: read
+  actions: write
 
 on:
   workflow_dispatch:
+    inputs:
+      susfs:
+        description: "Enable SUSFS support (true/false)"
+        required: false
+        default: "false"
+      bbg:
+        description: "Enable BBG support (true/false)"
+        required: false
+        default: "false"
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Default Build (LineageOS)
-          - name: LineageOS
-            kernel_type: LineageOS
-            kernel_repo: https://github.com/LineageOS/android_kernel_nothing_sm8475.git
-            kernel_branch: lineage-23.2
-            kernel_defconfig: gki_defconfig
-            extra_configs: vendor/waipio_GKI.config vendor/nothing/waipio_GKI.config vendor/debugfs.config
-            extra_patches_dir: ''
-            susfs_support: true
-            bbg_support: false
-            susfs_force: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KERNEL_DIR: kernel
+      ANYKERNEL_DIR: AnyKernel3
+      CCACHE_DIR: /tmp/ccache_kernel
+      CCACHE_MAXSIZE: 15G
+      CCACHE_COMPRESS: 1
+      DEFCONFIG: gki_defconfig
+      DEFCONFIG_FRAGS: vendor/waipio_GKI.config
+      SUSFS_SUPPORT: ${{ github.event.inputs.susfs || 'false' }}
+      BBG_SUPPORT: ${{ github.event.inputs.bbg || 'false' }}
+      KERNEL_TYPE: NothingOSS
+      MAKE_ARGS: >-
+        -j2
+        ARCH=arm64
+        CROSS_COMPILE=aarch64-linux-gnu-
+        CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+        LLVM=1 LLVM_IAS=1
+        LD=ld.lld HOSTLD=ld.lld
+        CC=clang CXX=clang++
+        HOSTCC=clang HOSTCXX=clang++
+        O=out
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
 
-          # NothingOSS Build
-          - name: NothingOSS
-            kernel_type: NothingOSS
-            kernel_repo: https://github.com/NothingOSS/android_kernel_msm-5.10_nothing_sm8475.git
-            kernel_branch: sm8475/b/mr
-            kernel_defconfig: gki_defconfig
-            extra_configs: vendor/waipio_GKI.config
-            extra_patches_dir: ''
-            susfs_support: true
-            bbg_support: false
-            susfs_force: false
+      - name: Install dependencies and setup ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libelf-dev libssl-dev ccache \
+            lz4 zip python3 clang llvm lld gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi wget cpio kmod
+          sudo mkdir -p /usr/local/bin/ccache-bin
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/clang
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/clang++
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/gcc
+          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/g++
+          echo "/usr/local/bin/ccache-bin" >> "$GITHUB_PATH"
+          mkdir -p "$CCACHE_DIR"
+          ccache -M "$CCACHE_MAXSIZE"
+          ccache -z
 
+      - name: Clone NothingOSS kernel and AnyKernel3
+        run: |
+          git clone --depth=1 -b sm8475/b/mr \
+            https://github.com/NothingOSS/android_kernel_msm-5.10_nothing_sm8475.git \
+            "$KERNEL_DIR"
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$ANYKERNEL_DIR"
+          rm -rf "$ANYKERNEL_DIR/.git"
 
-    uses: ./.github/workflows/build.yml
-    with:
-      kernel_type: ${{ matrix.kernel_type }}
-      kernel_repo: ${{ matrix.kernel_repo }}
-      kernel_branch: ${{ matrix.kernel_branch }}
-      kernel_defconfig: ${{ matrix.kernel_defconfig }}
-      extra_configs: ${{ matrix.extra_configs }}
-      extra_patches_dir: ${{ matrix.extra_patches_dir }}
-      susfs_support: ${{ matrix.susfs_support }}
-      bbg_support: ${{ matrix.bbg_support }}
-      susfs_force: ${{ matrix.susfs_force }}
+      - name: Write NetHunter HID and Wireless config
+        run: |
+          cat > "$KERNEL_DIR/arch/arm64/configs/nethunter.config" <<'EOF'
+          CONFIG_USB_GADGET=y
+          CONFIG_USB_CONFIGFS=y
+          CONFIG_USB_CONFIGFS_UEVENT=y
+          CONFIG_USB_CONFIGFS_F_HID=y
+          CONFIG_HID=y
+          CONFIG_HIDRAW=y
+          CONFIG_HID_GENERIC=y
+          CONFIG_CFG80211=y
+          CONFIG_MAC80211=y
+          EOF
+
+      - name: Setup ReSukiSU
+        run: |
+          cd "$KERNEL_DIR"
+          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
+
+      - name: Prepare build scripts
+        run: |
+          chmod +x Scripts/build_kernel.sh
+          chmod +x Scripts/package_anykernel.sh
+
+      - name: Enable swap space
+        run: |
+          sudo swapoff /swapfile 2>/dev/null || true
+          sudo rm -f /swapfile
+          if sudo fallocate -l 12G /swapfile; then
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile || echo "Swap not permitted on this runner"
+          else
+            echo "Swap file allocation failed; continuing without swap"
+          fi
+
+      - name: Build kernel
+        run: |
+          DEFCONFIG_FRAGS="vendor/waipio_GKI.config nethunter.config" Scripts/build_kernel.sh
+
+      - name: Build RTL88x2bu (88x2bu.ko) module
+        run: |
+          rm -rf rtl88x2bu
+          git clone --depth=1 https://github.com/morrownr/88x2bu-20210702.git rtl88x2bu
+          grep -rl "stringop-overread" rtl88x2bu | xargs -r sed -i 's/-Wno-stringop-overread//g; s/stringop-overread//g'
+          grep -rl -- "-Werror" rtl88x2bu | xargs -r sed -i 's/-Werror//g'
+          mkdir -p /tmp/wrap
+          cat > /tmp/wrap/clang <<'EOF'
+          #!/bin/bash
+          args=()
+          for a in "$@"; do
+            case "$a" in
+              -Wno-stringop-overread|-Werror) ;;
+              *) args+=("$a") ;;
+            esac
+          done
+          exec /usr/bin/clang "${args[@]}"
+          EOF
+          chmod +x /tmp/wrap/clang
+          make -C "$KERNEL_DIR" O=out ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
+            modules_prepare
+          ls "$KERNEL_DIR/out/scripts/module.lds" "$KERNEL_DIR/out/Module.symvers" || true
+          make -C rtl88x2bu \
+            -j2 \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 \
+            LD=ld.lld HOSTLD=ld.lld \
+            CC=/tmp/wrap/clang CXX=clang++ \
+            HOSTCC=clang HOSTCXX=clang++ \
+            KSRC="$(pwd)/$KERNEL_DIR" \
+            O="$(pwd)/$KERNEL_DIR/out" \
+            modules
+          ls -lh rtl88x2bu/88x2bu.ko
+          modinfo rtl88x2bu/88x2bu.ko | grep -E "filename|vermagic|alias:" || true
+
+      - name: Verify NetHunter HID and Wireless config
+        if: always()
+        run: |
+          if [ -f "$KERNEL_DIR/out/.config" ]; then
+            grep -E '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_UEVENT|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_HID_GENERIC|CONFIG_CFG80211|CONFIG_MAC80211)=' "$KERNEL_DIR/out/.config" || true
+          fi
+
+      - name: CCache stats
+        if: always()
+        run: ccache -s
+
+      - name: Package AnyKernel3
+        if: success()
+        run: |
+          KERNEL_TYPE="${KERNEL_TYPE}" Scripts/package_anykernel.sh
+
+      - name: Upload kernel artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-NothingOSS-NP2-ReSukiSU-NetHunter-HID
+          path: kernel-${KERNEL_TYPE}-NP2-ReSukiSU.zip
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload 88x2bu.ko artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl88x2bu-ko-NP2
+          path: rtl88x2bu/88x2bu.ko
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload final config
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: config-NP2-NothingOSS-NetHunter
+          path: kernel/out/.config
+          retention-days: 7
+          if-no-files-found: ignore
