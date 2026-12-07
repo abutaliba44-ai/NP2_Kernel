@@ -18,9 +18,10 @@ jobs:
       CCACHE_MAXSIZE: 15G
       CCACHE_COMPRESS: 1
       DEFCONFIG: gki_defconfig
-      DEFCONFIG_FRAGS: vendor/waipio_GKI.config nethunter.config
+      DEFCONFIG_FRAGS: vendor/waipio_GKI.config
       SUSFS_SUPPORT: "false"
       BBG_SUPPORT: "false"
+      KERNEL_TYPE: NothingOSS
       MAKE_ARGS: >-
         -j2
         ARCH=arm64
@@ -59,23 +60,6 @@ jobs:
             "$KERNEL_DIR"
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$ANYKERNEL_DIR"
           rm -rf "$ANYKERNEL_DIR/.git"
-
-      - name: Add NetHunter HID and Wireless config
-        run: |
-          cat > "$KERNEL_DIR/arch/arm64/configs/nethunter.config" <<'EOF'
-          CONFIG_USB_GADGET=y
-          CONFIG_USB_CONFIGFS=y
-          CONFIG_USB_CONFIGFS_UEVENT=y
-          CONFIG_USB_CONFIGFS_F_HID=y
-          CONFIG_HID=y
-          CONFIG_HIDRAW=y
-          CONFIG_HID_GENERIC=y
-          CONFIG_CFG80211=y
-          CONFIG_MAC80211=y
-          CONFIG_LTO_NONE=y
-          # CONFIG_LTO_CLANG_THIN is not set
-          # CONFIG_LTO_CLANG_FULL is not set
-          EOF
 
       - name: Setup ReSukiSU
         run: |
@@ -122,7 +106,7 @@ jobs:
           exec /usr/bin/clang "${args[@]}"
           EOF
           chmod +x /tmp/wrap/clang
-                    make -C "$KERNEL_DIR" O=out ARCH=arm64 \
+          make -C "$KERNEL_DIR" O=out ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
             modules_prepare
@@ -141,11 +125,11 @@ jobs:
           ls -lh rtl88x2bu/88x2bu.ko
           modinfo rtl88x2bu/88x2bu.ko | grep -E "filename|vermagic|alias:" || true
 
-      - name: Verify NetHunter HID config
+      - name: Verify wireless and NetHunter config
         if: always()
         run: |
           if [ -f "$KERNEL_DIR/out/.config" ]; then
-            grep -E '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_CFG80211|CONFIG_MAC80211|CONFIG_LTO_NONE)=' "$KERNEL_DIR/out/.config" || true
+            grep -E '^(CONFIG_WIRELESS|CONFIG_CFG80211|CONFIG_MAC80211|CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW)=' "$KERNEL_DIR/out/.config" || true
           fi
 
       - name: CCache stats
@@ -155,14 +139,14 @@ jobs:
       - name: Package AnyKernel3
         if: success()
         run: |
-          KERNEL_TYPE="NothingOSS" Scripts/package_anykernel.sh
+          KERNEL_TYPE="${KERNEL_TYPE}" Scripts/package_anykernel.sh
 
       - name: Upload kernel artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: kernel-NothingOSS-NP2-ReSukiSU-NetHunter-HID
-          path: kernel-NothingOSS-NP2-ReSukiSU.zip
+          path: kernel-${KERNEL_TYPE}-NP2-ReSukiSU.zip
           retention-days: 30
           if-no-files-found: error
 
