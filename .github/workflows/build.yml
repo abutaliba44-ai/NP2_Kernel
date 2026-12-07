@@ -61,6 +61,20 @@ jobs:
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$ANYKERNEL_DIR"
           rm -rf "$ANYKERNEL_DIR/.git"
 
+      - name: Write NetHunter HID and Wireless config
+        run: |
+          cat > "$KERNEL_DIR/arch/arm64/configs/nethunter.config" <<'EOF'
+          CONFIG_USB_GADGET=y
+          CONFIG_USB_CONFIGFS=y
+          CONFIG_USB_CONFIGFS_UEVENT=y
+          CONFIG_USB_CONFIGFS_F_HID=y
+          CONFIG_HID=y
+          CONFIG_HIDRAW=y
+          CONFIG_HID_GENERIC=y
+          CONFIG_CFG80211=y
+          CONFIG_MAC80211=y
+          EOF
+
       - name: Setup ReSukiSU
         run: |
           cd "$KERNEL_DIR"
@@ -85,7 +99,7 @@ jobs:
 
       - name: Build kernel
         run: |
-          Scripts/build_kernel.sh
+          DEFCONFIG_FRAGS="vendor/waipio_GKI.config nethunter.config" Scripts/build_kernel.sh
 
       - name: Build RTL88x2bu (88x2bu.ko) module
         run: |
@@ -125,11 +139,11 @@ jobs:
           ls -lh rtl88x2bu/88x2bu.ko
           modinfo rtl88x2bu/88x2bu.ko | grep -E "filename|vermagic|alias:" || true
 
-      - name: Verify wireless and NetHunter config
+      - name: Verify NetHunter HID and Wireless config
         if: always()
         run: |
           if [ -f "$KERNEL_DIR/out/.config" ]; then
-            grep -E '^(CONFIG_WIRELESS|CONFIG_CFG80211|CONFIG_MAC80211|CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW)=' "$KERNEL_DIR/out/.config" || true
+            grep -E '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_UEVENT|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_HID_GENERIC|CONFIG_CFG80211|CONFIG_MAC80211)=' "$KERNEL_DIR/out/.config" || true
           fi
 
       - name: CCache stats
