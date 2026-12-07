@@ -139,6 +139,30 @@ jobs:
           ls -lh rtl88x2bu/88x2bu.ko
           modinfo rtl88x2bu/88x2bu.ko | grep -E "filename|vermagic|alias:" || true
 
+      - name: Build RTL8812/RTL8811 (88XXau.ko) module
+        run: |
+          rm -rf rtl8812au
+          git clone --depth=1 https://github.com/aircrack-ng/rtl8812au.git rtl8812au
+          grep -rl "stringop-overread" rtl8812au | xargs -r sed -i 's/-Wno-stringop-overread//g; s/stringop-overread//g'
+          grep -rl -- "-Werror" rtl8812au | xargs -r sed -i 's/-Werror//g'
+          make -C rtl8812au \
+            -j2 \
+            ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 \
+            LD=ld.lld HOSTLD=ld.lld \
+            CC=/tmp/wrap/clang CXX=clang++ \
+            HOSTCC=clang HOSTCXX=clang++ \
+            KSRC="$(pwd)/$KERNEL_DIR" \
+            O="$(pwd)/$KERNEL_DIR/out" \
+            CONFIG_PLATFORM_I386_PC=n \
+            CONFIG_PLATFORM_ARM64_RK3568=n \
+            CONFIG_PLATFORM_ANDROID=y \
+            modules
+          KO_8812=$(find rtl8812au -maxdepth 2 -name "*.ko" | head -n 1)
+          echo "Built module: ${KO_8812:-none}"
+          [ -n "${KO_8812:-}" ] && ls -lh "$KO_8812" && modinfo "$KO_8812" | grep -E "filename|vermagic|alias:" || true
+
       - name: Verify NetHunter HID and Wireless config
         if: always()
         run: |
@@ -172,6 +196,15 @@ jobs:
           path: rtl88x2bu/88x2bu.ko
           retention-days: 30
           if-no-files-found: error
+
+      - name: Upload 8812au.ko artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rtl8812au-ko-NP2
+          path: rtl8812au/*.ko
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Upload final config
         if: always()
