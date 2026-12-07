@@ -6,13 +6,12 @@ DEFCONFIG="${DEFCONFIG:-gki_defconfig}"
 DEFCONFIG_FRAGS="${DEFCONFIG_FRAGS:-vendor/waipio_GKI.config}"
 
 cd "${KERNEL_DIR}"
+mkdir -p out
 
-# تجهيز ملف الإعدادات الأساسي + إضافات NetHunter والواي فاي
-./scripts/kconfig/merge_config.sh -m -O out \
+ARCH=arm64 ./scripts/kconfig/merge_config.sh -m -O out \
   "arch/arm64/configs/${DEFCONFIG}" \
   $(for f in ${DEFCONFIG_FRAGS}; do echo "arch/arm64/configs/${f}"; done)
 
-# ضمان تفعيل خيارات NetHunter HID والواي فاي دون المساس بـ LTO
 ./scripts/config --file out/.config \
   -e USB_GADGET \
   -e USB_CONFIGFS \
@@ -26,7 +25,6 @@ cd "${KERNEL_DIR}"
 
 make ${MAKE_ARGS} olddefconfig
 
-# بناء الكيرنل مع تخفيف ضغط الذاكرة في مرحلة الربط النهائية (vmlinux)
 JOBS=$(( $(nproc) / 2 ))
 [ "${JOBS}" -lt 1 ] && JOBS=1
 
