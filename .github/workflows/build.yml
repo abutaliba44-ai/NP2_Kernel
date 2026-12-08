@@ -122,10 +122,10 @@ jobs:
             https://github.com/morrownr/88x2bu-20210702.git \
             rtl88x2bu
 
-          grep -RIl "stringop-overread" rtl88x2bu |
+          { grep -RIl "stringop-overread" rtl88x2bu || true; } |
             xargs -r sed -i \
               's/-Wno-stringop-overread//g; s/stringop-overread//g'
-          grep -RIl -- "-Werror" rtl88x2bu |
+          { grep -RIl -- "-Werror" rtl88x2bu || true; } |
             xargs -r sed -i 's/-Werror//g'
 
           make -C "$KERNEL_DIR" O=out ARCH=arm64 \
@@ -152,23 +152,20 @@ jobs:
           modinfo rtl88x2bu/88x2bu.ko |
             grep -E "filename|vermagic|alias:" || true
 
-      - name: Build RTL8812/RTL8811 (88XXau.ko) module
+      - name: Build RTL8812/RTL8811 (8812au.ko) module
         run: |
           set -euo pipefail
           rm -rf rtl8812au
           git clone --depth=1 \
-            https://github.com/aircrack-ng/rtl8812au.git \
+            https://github.com/morrownr/8812au-20210820.git \
             rtl8812au
 
-          grep -RIl -- "-Werror" rtl8812au |
+          # grep returns 1 when nothing matches; "|| true" keeps pipefail happy
+          { grep -RIl -- "-Werror" rtl8812au || true; } |
             xargs -r sed -i 's/-Werror//g'
-          grep -RIl "stringop-overread" rtl8812au |
+          { grep -RIl "stringop-overread" rtl8812au || true; } |
             xargs -r sed -i \
               's/-Wno-stringop-overread//g; s/stringop-overread//g'
-
-          grep -RIl "NL80211_AUTHTYPE_SAE" rtl8812au/include rtl8812au/core 2>/dev/null |
-            xargs -r sed -i \
-              '/#define[[:space:]]NL80211_AUTHTYPE_SAE/d'
 
           make -C "$KERNEL_DIR" O=out ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
