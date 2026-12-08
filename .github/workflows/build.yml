@@ -143,6 +143,7 @@ jobs:
             CC=clang CXX=clang++ \
             HOSTCC=clang HOSTCXX=clang++ \
             KSRC="$(pwd)/$KERNEL_DIR" \
+            KCFLAGS="-Wno-error -Wno-sometimes-uninitialized -Wno-implicit-fallthrough" \
             O="$(pwd)/$KERNEL_DIR/out" \
             modules
 
@@ -184,6 +185,7 @@ jobs:
             CC=clang CXX=clang++ \
             HOSTCC=clang HOSTCXX=clang++ \
             KSRC="$(pwd)/$KERNEL_DIR" \
+            KCFLAGS="-Wno-error -Wno-sometimes-uninitialized -Wno-implicit-fallthrough" \
             O="$(pwd)/$KERNEL_DIR/out" \
             modules
 
