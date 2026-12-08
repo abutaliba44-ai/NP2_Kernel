@@ -55,10 +55,11 @@ jobs:
           ccache -z
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: ccache
+        uses: actions/cache/restore@v4
         with:
           path: /tmp/ccache_kernel
-          key: ccache-NP2-Kernel-Linux-x64
+          key: ccache-NP2-Kernel-${{ github.run_id }}
           restore-keys: |
             ccache-NP2-Kernel-
 
@@ -213,14 +214,14 @@ jobs:
       - name: Package AnyKernel3
         if: success()
         run: |
-          KERNEL_TYPE="${KERNEL_TYPE}" Scripts/package_anykernel.sh
+          Scripts/package_anykernel.sh
 
       - name: Upload kernel artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: kernel-NothingOSS-NP2-ReSukiSU-NetHunter-HID
-          path: kernel-${{ env.KERNEL_TYPE }}-NP2-ReSukiSU.zip
+          path: dist/*.zip
           retention-days: 30
           if-no-files-found: error
 
@@ -248,5 +249,13 @@ jobs:
         with:
           name: config-NP2-NothingOSS-NetHunter
           path: kernel/out/.config
+          include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore
+
+      - name: Save ccache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/ccache_kernel
+          key: ccache-NP2-Kernel-${{ github.run_id }}
