@@ -23,10 +23,6 @@ mkdir -p "${MOD_DIR}"
 if [ -f "rtl88x2bu/88x2bu.ko" ]; then
   cp "rtl88x2bu/88x2bu.ko" "${MOD_DIR}/"
 fi
-KO_AU="$(find rtl8812au -type f -name '*.ko' -print -quit 2>/dev/null || true)"
-if [ -n "${KO_AU}" ]; then
-  cp "${KO_AU}" "${MOD_DIR}/"
-fi
 
 cp Scripts/anykernel.sh "${ANYKERNEL_DIR}/anykernel.sh"
 
