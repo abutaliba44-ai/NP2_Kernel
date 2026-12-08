@@ -115,6 +115,7 @@ jobs:
 
       - name: Build RTL88x2bu (88x2bu.ko) module
         run: |
+          set -euo pipefail
           rm -rf rtl88x2bu
           git clone --depth=1 \
             https://github.com/morrownr/88x2bu-20210702.git \
@@ -126,26 +127,10 @@ jobs:
           grep -RIl -- "-Werror" rtl88x2bu |
             xargs -r sed -i 's/-Werror//g'
 
-          mkdir -p /tmp/wrap
-          cat > /tmp/wrap/clang <<'EOF'
-          #!/bin/bash
-          args=()
-          for arg in "$@"; do
-            case "$arg" in
-              -Wno-stringop-overread|-Werror)
-                ;;
-              *)
-                args+=("$arg")
-                ;;
-            esac
-          done
-          exec /usr/bin/clang "${args[@]}"
-          EOF
-          chmod +x /tmp/wrap/clang
-
           make -C "$KERNEL_DIR" O=out ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
+            CC=clang HOSTCC=clang \
             modules_prepare
 
           make -C rtl88x2bu \
@@ -154,7 +139,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 \
             LD=ld.lld HOSTLD=ld.lld \
-            CC=/tmp/wrap/clang CXX=clang++ \
+            CC=clang CXX=clang++ \
             HOSTCC=clang HOSTCXX=clang++ \
             KSRC="$(pwd)/$KERNEL_DIR" \
             O="$(pwd)/$KERNEL_DIR/out" \
@@ -167,48 +152,26 @@ jobs:
 
       - name: Build RTL8812/RTL8811 (88XXau.ko) module
         run: |
+          set -euo pipefail
           rm -rf rtl8812au
           git clone --depth=1 \
             https://github.com/aircrack-ng/rtl8812au.git \
             rtl8812au
 
-          cd rtl8812au
-
-          # Remove strict warning options incompatible with clang.
-          grep -RIl -- "-Werror" . |
+          grep -RIl -- "-Werror" rtl8812au |
             xargs -r sed -i 's/-Werror//g'
-
-          grep -RIl "stringop-overread" . |
+          grep -RIl "stringop-overread" rtl8812au |
             xargs -r sed -i \
               's/-Wno-stringop-overread//g; s/stringop-overread//g'
 
-          # Remove a kernel-API declaration this kernel does not provide.
-          grep -RIl "NL80211_AUTHTYPE_SAE" include core 2>/dev/null |
+          grep -RIl "NL80211_AUTHTYPE_SAE" rtl8812au/include rtl8812au/core 2>/dev/null |
             xargs -r sed -i \
               '/#define[[:space:]]NL80211_AUTHTYPE_SAE/d'
-
-          cd ..
-
-          mkdir -p /tmp/wrap
-          cat > /tmp/wrap/clang <<'EOF'
-          #!/bin/bash
-          args=()
-          for arg in "$@"; do
-            case "$arg" in
-              -Werror|-Wno-stringop-overread)
-                ;;
-              *)
-                args+=("$arg")
-                ;;
-            esac
-          done
-          exec /usr/bin/clang "${args[@]}"
-          EOF
-          chmod +x /tmp/wrap/clang
 
           make -C "$KERNEL_DIR" O=out ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
+            CC=clang HOSTCC=clang \
             modules_prepare
 
           make -C rtl8812au \
@@ -217,14 +180,13 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 \
             LD=ld.lld HOSTLD=ld.lld \
-            CC=/tmp/wrap/clang CXX=clang++ \
+            CC=clang CXX=clang++ \
             HOSTCC=clang HOSTCXX=clang++ \
             KSRC="$(pwd)/$KERNEL_DIR" \
             O="$(pwd)/$KERNEL_DIR/out" \
             modules
 
-          KO="$(find rtl8812au -maxdepth 2 -name '*.ko' | head -n 1)"
-
+          KO="$(find rtl8812au -type f -name '*.ko' -print -quit)"
           if [ -z "$KO" ]; then
             echo "RTL8812AU module build produced no .ko file"
             exit 1
@@ -258,7 +220,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kernel-NothingOSS-NP2-ReSukiSU-NetHunter-HID
-          path: kernel-${KERNEL_TYPE}-NP2-ReSukiSU.zip
+          path: kernel-${{ env.KERNEL_TYPE }}-NP2-ReSukiSU.zip
           retention-days: 30
           if-no-files-found: error
 
