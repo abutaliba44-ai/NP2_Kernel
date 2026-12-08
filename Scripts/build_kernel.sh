@@ -19,9 +19,16 @@ ARCH=arm64 ./scripts/kconfig/merge_config.sh -m -O out \
   -e USB_CONFIGFS_F_HID \
   -e HID \
   -e HIDRAW \
-  -e HID_GENERIC \
-  -e CFG80211 \
-  -e MAC80211
+  -e HID_GENERIC
+
+# Match the stock kernel release EXACTLY, otherwise the stock vendor modules
+# refuse to load (vermagic mismatch) and the phone bootloops.
+STOCK_LOCALVERSION="${STOCK_LOCALVERSION:--android12-9-00029-g6315c5776365-ab15925896}"
+./scripts/config --file out/.config \
+  --set-str LOCALVERSION "${STOCK_LOCALVERSION}" \
+  -d LOCALVERSION_AUTO
+: > .scmversion
+export LOCALVERSION=""
 
 make ${MAKE_ARGS} olddefconfig
 
@@ -29,5 +36,14 @@ JOBS=$(( $(nproc) / 2 ))
 [ "${JOBS}" -lt 1 ] && JOBS=1
 
 make -j"${JOBS}" ${MAKE_ARGS} modules_prepare || true
+
+EXPECTED_RELEASE="${EXPECTED_RELEASE:-5.10.252${STOCK_LOCALVERSION}}"
+KR="$(make ${MAKE_ARGS} -s kernelrelease | tail -n1)"
+echo "Kernel release: ${KR}"
+echo "Expected      : ${EXPECTED_RELEASE}"
+if [ "${KR}" != "${EXPECTED_RELEASE}" ]; then
+  echo "ERROR: kernel release does not match the stock kernel; refusing to build"
+  exit 1
+fi
 make -j1 ${MAKE_ARGS} vmlinux
 make -j"${JOBS}" ${MAKE_ARGS} Image
