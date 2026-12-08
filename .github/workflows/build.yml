@@ -152,51 +152,6 @@ jobs:
           modinfo rtl88x2bu/88x2bu.ko |
             grep -E "filename|vermagic|alias:" || true
 
-      - name: Build RTL8812/RTL8811 (8812au.ko) module
-        run: |
-          set -euo pipefail
-          rm -rf rtl8812au
-          git clone --depth=1 \
-            https://github.com/morrownr/8812au-20210820.git \
-            rtl8812au
-
-          # grep returns 1 when nothing matches; "|| true" keeps pipefail happy
-          { grep -RIl -- "-Werror" rtl8812au || true; } |
-            xargs -r sed -i 's/-Werror//g'
-          { grep -RIl "stringop-overread" rtl8812au || true; } |
-            xargs -r sed -i \
-              's/-Wno-stringop-overread//g; s/stringop-overread//g'
-
-          make -C "$KERNEL_DIR" O=out ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
-            CC=clang HOSTCC=clang \
-            modules_prepare
-
-          make -C rtl8812au \
-            -j2 \
-            ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            LLVM=1 LLVM_IAS=1 \
-            LD=ld.lld HOSTLD=ld.lld \
-            CC=clang CXX=clang++ \
-            HOSTCC=clang HOSTCXX=clang++ \
-            KSRC="$(pwd)/$KERNEL_DIR" \
-            KCFLAGS="-Wno-error -Wno-sometimes-uninitialized -Wno-implicit-fallthrough" \
-            O="$(pwd)/$KERNEL_DIR/out" \
-            modules
-
-          KO="$(find rtl8812au -type f -name '*.ko' -print -quit)"
-          if [ -z "$KO" ]; then
-            echo "RTL8812AU module build produced no .ko file"
-            exit 1
-          fi
-
-          echo "Built module: $KO"
-          ls -lh "$KO"
-          modinfo "$KO" |
-            grep -E "filename|vermagic|alias:" || true
-
       - name: Verify NetHunter HID and Wireless config
         if: always()
         run: |
@@ -230,15 +185,6 @@ jobs:
         with:
           name: rtl88x2bu-ko-NP2
           path: rtl88x2bu/88x2bu.ko
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Upload 8812au.ko artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: rtl8812au-ko-NP2
-          path: rtl8812au/**/*.ko
           retention-days: 30
           if-no-files-found: error
 
