@@ -32,6 +32,7 @@ jobs:
         CC=clang CXX=clang++
         HOSTCC=clang HOSTCXX=clang++
         O=out
+
     steps:
       - name: Checkout builder repo
         uses: actions/checkout@v4
@@ -53,12 +54,22 @@ jobs:
           ccache -M "$CCACHE_MAXSIZE"
           ccache -z
 
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/ccache_kernel
+          key: ccache-NP2-Kernel-Linux-x64
+          restore-keys: |
+            ccache-NP2-Kernel-
+
       - name: Clone NothingOSS kernel and AnyKernel3
         run: |
           git clone --depth=1 -b sm8475/b/mr \
             https://github.com/NothingOSS/android_kernel_msm-5.10_nothing_sm8475.git \
             "$KERNEL_DIR"
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$ANYKERNEL_DIR"
+          git clone --depth=1 \
+            https://github.com/osm0sis/AnyKernel3.git \
+            "$ANYKERNEL_DIR"
           rm -rf "$ANYKERNEL_DIR/.git"
 
       - name: Write NetHunter HID and Wireless config
@@ -89,7 +100,8 @@ jobs:
         run: |
           sudo swapoff /swapfile 2>/dev/null || true
           sudo rm -f /swapfile
-          sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
+          sudo fallocate -l 16G /swapfile ||
+            sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -98,32 +110,44 @@ jobs:
 
       - name: Build kernel
         run: |
-          DEFCONFIG_FRAGS="vendor/waipio_GKI.config nethunter.config" Scripts/build_kernel.sh
+          DEFCONFIG_FRAGS="vendor/waipio_GKI.config nethunter.config" \
+            Scripts/build_kernel.sh
 
       - name: Build RTL88x2bu (88x2bu.ko) module
         run: |
           rm -rf rtl88x2bu
-          git clone --depth=1 https://github.com/morrownr/88x2bu-20210702.git rtl88x2bu
-          grep -rl "stringop-overread" rtl88x2bu | xargs -r sed -i 's/-Wno-stringop-overread//g; s/stringop-overread//g'
-          grep -rl -- "-Werror" rtl88x2bu | xargs -r sed -i 's/-Werror//g'
+          git clone --depth=1 \
+            https://github.com/morrownr/88x2bu-20210702.git \
+            rtl88x2bu
+
+          grep -RIl "stringop-overread" rtl88x2bu |
+            xargs -r sed -i \
+              's/-Wno-stringop-overread//g; s/stringop-overread//g'
+          grep -RIl -- "-Werror" rtl88x2bu |
+            xargs -r sed -i 's/-Werror//g'
+
           mkdir -p /tmp/wrap
           cat > /tmp/wrap/clang <<'EOF'
           #!/bin/bash
           args=()
-          for a in "$@"; do
-            case "$a" in
-              -Wno-stringop-overread|-Werror) ;;
-              *) args+=("$a") ;;
+          for arg in "$@"; do
+            case "$arg" in
+              -Wno-stringop-overread|-Werror)
+                ;;
+              *)
+                args+=("$arg")
+                ;;
             esac
           done
           exec /usr/bin/clang "${args[@]}"
           EOF
           chmod +x /tmp/wrap/clang
+
           make -C "$KERNEL_DIR" O=out ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
             modules_prepare
-          ls "$KERNEL_DIR/out/scripts/module.lds" "$KERNEL_DIR/out/Module.symvers" || true
+
           make -C rtl88x2bu \
             -j2 \
             ARCH=arm64 \
@@ -135,27 +159,33 @@ jobs:
             KSRC="$(pwd)/$KERNEL_DIR" \
             O="$(pwd)/$KERNEL_DIR/out" \
             modules
+
+          test -f rtl88x2bu/88x2bu.ko
           ls -lh rtl88x2bu/88x2bu.ko
-          modinfo rtl88x2bu/88x2bu.ko | grep -E "filename|vermagic|alias:" || true
+          modinfo rtl88x2bu/88x2bu.ko |
+            grep -E "filename|vermagic|alias:" || true
 
       - name: Build RTL8812/RTL8811 (88XXau.ko) module
         run: |
           rm -rf rtl8812au
-          git clone --depth=1 https://github.com/aircrack-ng/rtl8812au.git rtl8812au
+          git clone --depth=1 \
+            https://github.com/aircrack-ng/rtl8812au.git \
+            rtl8812au
 
           cd rtl8812au
 
-          grep -rl -- "-Werror" . | xargs -r sed -i 's/-Werror//g'
-          grep -rl "stringop-overread" . |
-            xargs -r sed -i 's/-Wno-stringop-overread//g; s/stringop-overread//g'
+          # Remove strict warning options incompatible with clang.
+          grep -RIl -- "-Werror" . |
+            xargs -r sed -i 's/-Werror//g'
 
-          grep -rl "NL80211_AUTHTYPE_SAE" include core |
+          grep -RIl "stringop-overread" . |
+            xargs -r sed -i \
+              's/-Wno-stringop-overread//g; s/stringop-overread//g'
+
+          # Remove a kernel-API declaration this kernel does not provide.
+          grep -RIl "NL80211_AUTHTYPE_SAE" include core 2>/dev/null |
             xargs -r sed -i \
               '/#define[[:space:]]NL80211_AUTHTYPE_SAE/d'
-
-          sed -i \
-            '/psta->auth_len/d; /psta->pauth_frame/d' \
-            core/rtw_ap.c
 
           cd ..
 
@@ -202,13 +232,16 @@ jobs:
 
           echo "Built module: $KO"
           ls -lh "$KO"
-          modinfo "$KO" | grep -E "filename|vermagic|alias:" || true
+          modinfo "$KO" |
+            grep -E "filename|vermagic|alias:" || true
 
       - name: Verify NetHunter HID and Wireless config
         if: always()
         run: |
           if [ -f "$KERNEL_DIR/out/.config" ]; then
-            grep -E '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_UEVENT|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_HID_GENERIC|CONFIG_CFG80211|CONFIG_MAC80211)=' "$KERNEL_DIR/out/.config" || true
+            grep -E \
+              '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_UEVENT|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_HID_GENERIC|CONFIG_CFG80211|CONFIG_MAC80211)=' \
+              "$KERNEL_DIR/out/.config" || true
           fi
 
       - name: CCache stats
