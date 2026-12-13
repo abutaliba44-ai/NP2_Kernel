@@ -1,8 +1,14 @@
 name: build np2 nothingos nethunter kernel
 
+# MODULE-ONLY build for the stock GKI kernel (branch cfi-module).
+# Builds 88x2bu.ko with the same compiler, config, CFI and LTO settings as the
+# stock Nothing Phone (2) kernel, so it can be insmod'ed on the stock kernel.
+# Nothing here is flashed. Only the .ko artifact is produced.
+
+run-name: build 88x2bu.ko for stock GKI kernel (CFI + LTO)
+
 permissions:
   contents: read
-  actions: write
 
 on:
   workflow_dispatch:
@@ -10,202 +16,163 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     env:
-      KERNEL_DIR: kernel
-      ANYKERNEL_DIR: AnyKernel3
-      CCACHE_DIR: /tmp/ccache_kernel
-      CCACHE_MAXSIZE: 15G
-      CCACHE_COMPRESS: 1
-      DEFCONFIG: gki_defconfig
-      DEFCONFIG_FRAGS: vendor/waipio_GKI.config
-      SUSFS_SUPPORT: "false"
-      BBG_SUPPORT: "false"
-      KERNEL_TYPE: NothingOSS
-      MAKE_ARGS: >-
-        -j2
-        ARCH=arm64
-        CROSS_COMPILE=aarch64-linux-gnu-
-        CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
-        LLVM=1 LLVM_IAS=1
-        LD=ld.lld HOSTLD=ld.lld
-        CC=clang CXX=clang++
-        HOSTCC=clang HOSTCXX=clang++
-        O=out
+      KERNEL_BRANCHES: "android12-5.10-2026-04 android12-5.10"
+      STOCK_COMMIT: 6315c5776365
+      EXPECTED_RELEASE: 5.10.252-android12-9-00029-g6315c5776365-ab15925896
+      CLANG_DIR: ${{ github.workspace }}/clang-r416183b
+      KDIR: ${{ github.workspace }}/common
 
     steps:
       - name: Checkout builder repo
         uses: actions/checkout@v4
 
-      - name: Install dependencies and setup ccache
+      - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential bc bison flex libelf-dev libssl-dev ccache \
-            lz4 zip python3 clang llvm lld gcc-aarch64-linux-gnu \
-            gcc-arm-linux-gnueabi wget cpio kmod
-          sudo mkdir -p /usr/local/bin/ccache-bin
-          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/clang
-          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/clang++
-          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/gcc
-          sudo ln -sf "$(command -v ccache)" /usr/local/bin/ccache-bin/g++
-          echo "/usr/local/bin/ccache-bin" >> "$GITHUB_PATH"
-          mkdir -p "$CCACHE_DIR"
-          ccache -M "$CCACHE_MAXSIZE"
-          ccache -z
+            build-essential bc bison flex libelf-dev libssl-dev lz4 cpio \
+            kmod git curl ca-certificates python3 zip
+          df -h . | tail -1
+          free -h | head -2
 
-      - name: Restore ccache
-        id: ccache
-        uses: actions/cache/restore@v4
-        with:
-          path: /tmp/ccache_kernel
-          key: ccache-NP2-Kernel-${{ github.run_id }}
-          restore-keys: |
-            ccache-NP2-Kernel-
-
-      - name: Clone NothingOSS kernel and AnyKernel3
-        run: |
-          git clone --depth=1 -b sm8475/b/mr \
-            https://github.com/NothingOSS/android_kernel_msm-5.10_nothing_sm8475.git \
-            "$KERNEL_DIR"
-          git clone --depth=1 \
-            https://github.com/osm0sis/AnyKernel3.git \
-            "$ANYKERNEL_DIR"
-          rm -rf "$ANYKERNEL_DIR/.git"
-
-      - name: Write NetHunter HID and Wireless config
-        run: |
-          cat > "$KERNEL_DIR/arch/arm64/configs/nethunter.config" <<'EOF'
-          CONFIG_USB_GADGET=y
-          CONFIG_USB_CONFIGFS=y
-          CONFIG_USB_CONFIGFS_UEVENT=y
-          CONFIG_USB_CONFIGFS_F_HID=y
-          CONFIG_HID=y
-          CONFIG_HIDRAW=y
-          CONFIG_HID_GENERIC=y
-          EOF
-
-      - name: Setup ReSukiSU
-        run: |
-          cd "$KERNEL_DIR"
-          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash
-
-      - name: Prepare build scripts
-        run: |
-          chmod +x Scripts/build_kernel.sh
-          chmod +x Scripts/package_anykernel.sh
-
-      - name: Enable swap space
-        run: |
-          sudo swapoff /swapfile 2>/dev/null || true
-          sudo rm -f /swapfile
-          sudo fallocate -l 16G /swapfile ||
-            sudo dd if=/dev/zero of=/swapfile bs=1M count=16384
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
-          swapon --show
-          free -h
-
-      - name: Build kernel
-        run: |
-          DEFCONFIG_FRAGS="vendor/waipio_GKI.config nethunter.config" \
-            Scripts/build_kernel.sh
-
-      - name: Build RTL88x2bu (88x2bu.ko) module
+      - name: Fetch Android clang r416183b (same compiler as stock kernel)
         run: |
           set -euo pipefail
+          base=https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86
+          ok=0
+          for ref in android12-dev android12-release master-kernel-build-2021 android12-qpr1-dev; do
+            echo "Trying $ref"
+            rm -rf "$CLANG_DIR.tgz"
+            if curl -fL --retry 3 -o "$CLANG_DIR.tgz" \
+                 "$base/+archive/refs/heads/$ref/clang-r416183b.tar.gz"; then
+              mkdir -p "$CLANG_DIR"
+              tar -xzf "$CLANG_DIR.tgz" -C "$CLANG_DIR"
+              if [ -x "$CLANG_DIR/bin/clang" ]; then ok=1; break; fi
+            fi
+          done
+          [ "$ok" = 1 ] || { echo "ERROR: could not fetch clang-r416183b"; exit 1; }
+          rm -f "$CLANG_DIR.tgz"
+          "$CLANG_DIR/bin/clang" --version
+          "$CLANG_DIR/bin/clang" --version | grep -q "12.0.5" || { echo "ERROR: wrong clang"; exit 1; }
+          ls "$CLANG_DIR/bin" | grep -E '^(ld.lld|llvm-nm|llvm-objcopy|llvm-ar|llvm-strip|llvm-objdump|llvm-readelf)$' || true
+
+      - name: Clone Google GKI kernel source (android12-5.10)
+        run: |
+          set -euo pipefail
+          ok=0
+          for b in $KERNEL_BRANCHES; do
+            echo "Trying branch $b"
+            rm -rf "$KDIR"
+            if git clone --depth=400 -b "$b" \
+                 https://android.googlesource.com/kernel/common "$KDIR"; then
+              ok=1; break
+            fi
+          done
+          [ "$ok" = 1 ] || { echo "ERROR: could not clone kernel/common"; exit 1; }
+          cd "$KDIR"
+          if git rev-parse --verify -q "${STOCK_COMMIT}^{commit}" >/dev/null; then
+            echo "Checking out stock commit $STOCK_COMMIT"
+            git checkout -q "$STOCK_COMMIT"
+          else
+            echo "WARNING: stock commit $STOCK_COMMIT not in history; using branch tip"
+          fi
+          git log --oneline -1
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' Makefile
+          [ "$(sed -n 's/^SUBLEVEL = //p' Makefile)" = "252" ] || \
+            { echo "ERROR: kernel source is not 5.10.252 (stock). Aborting."; exit 1; }
+
+      - name: Configure with the STOCK config
+        run: |
+          set -euo pipefail
+          export PATH="$CLANG_DIR/bin:$PATH"
+          cd "$KDIR"
+          mkdir -p out
+          cp "$GITHUB_WORKSPACE/config/stock.config" out/.config
+          # Things that do not change module ABI / struct layout:
+          ./scripts/config --file out/.config \
+            -d TRIM_UNUSED_KSYMS \
+            --set-str UNUSED_KSYMS_WHITELIST "" \
+            -d WERROR \
+            --set-str LOCALVERSION "-android12-9-00029-g6315c5776365-ab15925896" \
+            -d LOCALVERSION_AUTO
+          : > .scmversion
+          export LOCALVERSION=""
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            HOSTCC=gcc HOSTCXX=g++ O=out olddefconfig
+          echo "--- key config after olddefconfig ---"
+          grep -E '^(CONFIG_CFI_CLANG|CONFIG_LTO_CLANG_FULL|CONFIG_SHADOW_CALL_STACK|CONFIG_MODVERSIONS|CONFIG_CFI_CLANG_SHADOW|CONFIG_LOCALVERSION)=' out/.config
+          for o in CFI_CLANG LTO_CLANG_FULL SHADOW_CALL_STACK; do
+            grep -q "^CONFIG_$o=y" out/.config || { echo "ERROR: CONFIG_$o was dropped"; exit 1; }
+          done
+          KR="$(make ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- HOSTCC=gcc HOSTCXX=g++ O=out -s kernelrelease | tail -n1)"
+          echo "kernelrelease: $KR"
+          echo "expected     : $EXPECTED_RELEASE"
+          [ "$KR" = "$EXPECTED_RELEASE" ] || { echo "ERROR: release mismatch"; exit 1; }
+
+      - name: Prepare kernel tree for external modules
+        run: |
+          set -euo pipefail
+          export PATH="$CLANG_DIR/bin:$PATH"
+          export LOCALVERSION=""
+          cd "$KDIR"
+          make -j"$(nproc)" ARCH=arm64 LLVM=1 LLVM_IAS=1 CROSS_COMPILE=aarch64-linux-gnu- \
+            HOSTCC=gcc HOSTCXX=g++ O=out modules_prepare
+
+      - name: Build RTL88x2bu (88x2bu.ko) with CFI and LTO
+        run: |
+          set -euo pipefail
+          export PATH="$CLANG_DIR/bin:$PATH"
+          export LOCALVERSION=""
           rm -rf rtl88x2bu
-          git clone --depth=1 \
-            https://github.com/morrownr/88x2bu-20210702.git \
-            rtl88x2bu
+          git clone --depth=1 https://github.com/morrownr/88x2bu-20210702.git rtl88x2bu
 
           { grep -RIl "stringop-overread" rtl88x2bu || true; } |
-            xargs -r sed -i \
-              's/-Wno-stringop-overread//g; s/stringop-overread//g'
+            xargs -r sed -i 's/-Wno-stringop-overread//g; s/stringop-overread//g'
           { grep -RIl -- "-Werror" rtl88x2bu || true; } |
             xargs -r sed -i 's/-Werror//g'
 
-          # GKI kernel does not export yield/kernel_read/kernel_write to modules.
+          # GKI does not export yield/kernel_read/kernel_write to modules.
           sed -i 's/yield();/msleep(1);/' rtl88x2bu/os_dep/osdep_service.c
           sed -i 's/rlen = kernel_read([^;]*;/rlen = -EINVAL;/' rtl88x2bu/os_dep/osdep_service.c
           sed -i 's/wlen = kernel_write([^;]*;/wlen = -EINVAL;/' rtl88x2bu/os_dep/osdep_service.c
-          ! grep -nE '\byield\(|kernel_read\(|kernel_write\(' rtl88x2bu/os_dep/osdep_service.c
 
-          make -C "$KERNEL_DIR" O=out ARCH=arm64 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
-            CC=clang HOSTCC=clang \
-            modules_prepare
-
-          make -C rtl88x2bu \
-            -j2 \
+          make -C rtl88x2bu -j"$(nproc)" \
             KBUILD_MODPOST_WARN=1 \
-            ARCH=arm64 \
+            ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            LLVM=1 LLVM_IAS=1 \
-            LD=ld.lld HOSTLD=ld.lld \
-            CC=clang CXX=clang++ \
-            HOSTCC=clang HOSTCXX=clang++ \
-            KSRC="$(pwd)/$KERNEL_DIR" \
+            HOSTCC=gcc HOSTCXX=g++ \
+            KSRC="$KDIR" \
+            KVER="$EXPECTED_RELEASE" \
+            O="$KDIR/out" \
             KCFLAGS="-Wno-error -Wno-sometimes-uninitialized -Wno-implicit-fallthrough" \
-            O="$(pwd)/$KERNEL_DIR/out" \
             modules
 
           test -f rtl88x2bu/88x2bu.ko
           ls -lh rtl88x2bu/88x2bu.ko
-          modinfo rtl88x2bu/88x2bu.ko |
-            grep -E "filename|vermagic|alias:" || true
 
-      - name: Verify NetHunter HID and Wireless config
-        if: always()
+      - name: Verify the module
         run: |
-          if [ -f "$KERNEL_DIR/out/.config" ]; then
-            grep -E \
-              '^(CONFIG_USB_GADGET|CONFIG_USB_CONFIGFS|CONFIG_USB_CONFIGFS_UEVENT|CONFIG_USB_CONFIGFS_F_HID|CONFIG_HID|CONFIG_HIDRAW|CONFIG_HID_GENERIC|CONFIG_CFG80211|CONFIG_MAC80211)=' \
-              "$KERNEL_DIR/out/.config" || true
-          fi
-
-      - name: CCache stats
-        if: always()
-        run: ccache -s
-
-      - name: Package AnyKernel3
-        if: success()
-        run: |
-          Scripts/package_anykernel.sh
-
-      - name: Upload kernel artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel-NothingOSS-NP2-ReSukiSU-NetHunter-HID
-          path: dist/*.zip
-          retention-days: 30
-          if-no-files-found: error
+          set -euo pipefail
+          export PATH="$CLANG_DIR/bin:$PATH"
+          ko=rtl88x2bu/88x2bu.ko
+          modinfo "$ko" | grep -E "filename|vermagic|depends" || true
+          modinfo "$ko" | grep -q "vermagic:.*$EXPECTED_RELEASE" || \
+            { echo "ERROR: vermagic does not match stock kernel"; exit 1; }
+          echo "--- CFI symbols in module ---"
+          llvm-nm "$ko" 2>/dev/null | grep -i -E "cfi" | head -20 || nm "$ko" | grep -i cfi | head -20 || true
+          echo "--- undefined symbols the module needs from the kernel ---"
+          llvm-nm -u "$ko" 2>/dev/null | head -400 > undefined.txt || nm -u "$ko" > undefined.txt || true
+          wc -l undefined.txt
+          for s in yield kernel_read kernel_write; do
+            grep -qw "$s" undefined.txt && { echo "ERROR: still needs $s"; exit 1; } || true
+          done
 
       - name: Upload 88x2bu.ko artifact
-        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: rtl88x2bu-ko-NP2
-          path: rtl88x2bu/88x2bu.ko
-          retention-days: 30
-          if-no-files-found: error
-
-      - name: Upload final config
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: config-NP2-NothingOSS-NetHunter
-          path: kernel/out/.config
-          include-hidden-files: true
-          retention-days: 7
-          if-no-files-found: ignore
-
-      - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: /tmp/ccache_kernel
-          key: ccache-NP2-Kernel-${{ github.run_id }}
+          name: rtl88x2bu-ko-NP2-stock-cfi
+          path: |
+            rtl88x2bu/88x2bu.ko
+            undefined.txt
