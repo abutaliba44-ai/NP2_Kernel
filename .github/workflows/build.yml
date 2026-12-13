@@ -126,6 +126,12 @@ jobs:
           { grep -RIl -- "-Werror" rtl88x2bu || true; } |
             xargs -r sed -i 's/-Werror//g'
 
+          # GKI kernel does not export yield/kernel_read/kernel_write to modules.
+          sed -i 's/yield();/msleep(1);/' rtl88x2bu/os_dep/osdep_service.c
+          sed -i 's/rlen = kernel_read([^;]*;/rlen = -EINVAL;/' rtl88x2bu/os_dep/osdep_service.c
+          sed -i 's/wlen = kernel_write([^;]*;/wlen = -EINVAL;/' rtl88x2bu/os_dep/osdep_service.c
+          ! grep -nE '\byield\(|kernel_read\(|kernel_write\(' rtl88x2bu/os_dep/osdep_service.c
+
           make -C "$KERNEL_DIR" O=out ARCH=arm64 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             LLVM=1 LLVM_IAS=1 LD=ld.lld HOSTLD=ld.lld \
